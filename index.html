@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>The Pets: Ritim Arenası V1</title>
+    <title>The Pets: Ritim Arenası V1 (Piyano Edition)</title>
     <style>
         * { box-sizing: border-box; user-select: none; -webkit-user-select: none; margin: 0; padding: 0; }
         body { background-color: #050505; font-family: 'Courier New', monospace; overflow: hidden; display: flex; align-items: center; justify-content: center; height: 100vh; width: 100vw; color: #fff; }
@@ -46,10 +46,29 @@ function resizeGame() {
 window.addEventListener("resize", resizeGame);
 resizeGame();
 
+// TARAYICI İÇİ SES MOTORU TANIMLAMASI
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+function playTone(freq, duration, type = 'sine') {
+    try {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+    } catch(e) { console.log("Ses çalınamadı", e); }
+}
+
 // 9 KARAKTER VE RİTİM GÜÇLERİ
 const characterList = [
     { name: "Moosey", color: "#10b981", letter: "M", modifier: 1.0 },
-    { name: "Sugar", color: "#f43f5e", letter: "Su", modifier: 1.2 }, // Daha çok puan verir
+    { name: "Sugar", color: "#f43f5e", letter: "Su", modifier: 1.2 },
     { name: "Squeak", color: "#38bdf8", letter: "Sq", modifier: 1.0 },
     { name: "Gus", color: "#eab308", letter: "G", modifier: 1.1 },
     { name: "Dot", color: "#a855f7", letter: "D", modifier: 1.1 },
@@ -70,7 +89,6 @@ let unlockedCharIndex = parseInt(localStorage.getItem("rhythm_unlocked")) || 0;
 let activeCharIndex = 0;
 let score = 0;
 let combo = 0;
-let maxCombo = 0;
 let feedbackText = "";
 let feedbackTimer = 0;
 let feedbackColor = "#fff";
@@ -80,23 +98,21 @@ function saveProgress() {
     localStorage.setItem("rhythm_unlocked", unlockedCharIndex);
 }
 
-// ŞERİT VE HEDEF TANIMLAMALARI (Görseldeki Kumanda Sırasına Göre)
-// 0: Sarı (Sol), 1: Yeşil (Yukarı), 2: Pembe (Aşağı), 3: Turuncu (Sağ)
+// ŞERİTLER, TUŞLAR VE NOTALARIN FREKANSLARI (Piyano Notaları)
 const lanes = [
-    { x: 250, color: "#eab308", key: 37, name: "SARI" },  // Sol
-    { x: 330, color: "#10b981", key: 38, name: "YEŞİL" }, // Yukarı
-    { x: 410, color: "#ec4899", key: 40, name: "PEMBE" }, // Aşağı
-    { x: 490, color: "#f97316", key: 39, name: "TURUNCU" }// Sağ
+    { x: 250, color: "#eab308", key: 37, name: "SARI", noteFreq: 261.63 },    // Sol -> DO notası
+    { x: 330, color: "#10b981", key: 38, name: "YEŞİL", noteFreq: 293.66 },   // Yukarı -> RE notası
+    { x: 410, color: "#ec4899", key: 40, name: "PEMBE", noteFreq: 329.63 },   // Aşağı -> Mİ notası
+    { x: 490, color: "#f97316", key: 39, name: "TURUNCU", noteFreq: 349.23 } // Sağ -> FA notası
 ];
-const targetY = 340; // Hedef halkalarının dikey konumu
-const hitWindow = 20; // Başarı hassasiyeti (kaç piksel kala/kala basılmalı)
+const targetY = 340; 
+const hitWindow = 20; 
 
 let notes = [];
 let particles = [];
-let songDuration = 1800; // Her şarkı ~30 saniye sürer (1800 kare)
+let songDuration = 1800; 
 let songProgress = 0;
 
-// 150 FARKLI RASTGELE AMA SABİT ŞARKI MOTORU
 function generateSong(lvl) {
     notes = [];
     songProgress = 0;
@@ -106,14 +122,12 @@ function generateSong(lvl) {
         return x - Math.floor(x);
     }
 
-    // Seviye arttıkça notalar daha hızlı akar ve daha sık gelir
     let noteSpeed = 4 + Math.min(lvl * 0.05, 4); 
-    let spawnInterval = Math.max(35 - Math.floor(lvl * 0.15), 12); 
+    let spawnInterval = Math.max(35 - Math.floor(lvl * 0.15), 14); 
 
     for (let frame = 100; frame < songDuration - 100; frame += spawnInterval) {
-        if (randomSeed() > 0.4) { // %60 ihtimalle nota koy
+        if (randomSeed() > 0.45) { 
             let laneIndex = Math.floor(randomSeed() * 4);
-            // Y konumunu negatif başlatarak yukarıdan aşağı akmasını sağlıyoruz
             notes.push({ lane: laneIndex, y: -frame * noteSpeed, speed: noteSpeed, hit: false });
         }
     }
@@ -141,11 +155,9 @@ function createHitParticles(x, color) {
     }
 }
 
-// TV KUMANDA TUŞ ALGILAMASI VE PUANLAMA
 window.addEventListener("keydown", (e) => {
     if ([37, 38, 39, 40, 8, 461].includes(e.keyCode)) e.preventDefault();
 
-    // Geri Tuşu: Karakter Değiştirme
     if (e.keyCode === 8 || e.keyCode === 461) {
         activeCharIndex++;
         if (activeCharIndex > unlockedCharIndex || activeCharIndex >= characterList.length) activeCharIndex = 0;
@@ -153,36 +165,41 @@ window.addEventListener("keydown", (e) => {
         return;
     }
 
-    // Hangi şeride basıldığını bul
     let targetLane = lanes.findIndex(l => l.key === e.keyCode);
     if (targetLane !== -1) {
         let hitDetected = false;
 
-        // O şeritteki en yakın basılmamış notayı bul
         for (let i = 0; i < notes.length; i++) {
             let note = notes[i];
             if (note.lane === targetLane && !note.hit && note.y > 0) {
                 let diff = Math.abs(note.y - targetY);
 
-                if (diff <= hitWindow) { // MÜKEMMEL
+                if (diff <= hitWindow) { // MÜKEMMEL BASIŞ
                     note.hit = true; hitDetected = true; combo++;
                     score += Math.floor(100 * characterList[activeCharIndex].modifier);
                     feedbackText = "MÜKEMMEL!"; feedbackColor = "#10b981"; feedbackTimer = 20;
                     createHitParticles(lanes[targetLane].x + 20, lanes[targetLane].color);
+                    
+                    // Piyano Tonu Çal (Güzel Sine Dalgası)
+                    playTone(lanes[targetLane].noteFreq, 0.25, 'sine');
                     break;
-                } else if (diff <= hitWindow * 2.5) { // HARİKA
+                } else if (diff <= hitWindow * 2.5) { // HARİKA BASIŞ
                     note.hit = true; hitDetected = true; combo++;
                     score += Math.floor(50 * characterList[activeCharIndex].modifier);
                     feedbackText = "HARİKA"; feedbackColor = "#38bdf8"; feedbackTimer = 20;
                     createHitParticles(lanes[targetLane].x + 20, lanes[targetLane].color);
+                    
+                    // Piyano Tonu Çal
+                    playTone(lanes[targetLane].noteFreq, 0.20, 'sine');
                     break;
                 }
             }
         }
 
-        // Boşa basıldıysa kombo sıfırlanır
-        if (!hitDetected) {
+        if (!hitDetected) { // BOŞA BASILDIĞINDA
             combo = 0; feedbackText = "BOŞA!"; feedbackColor = "#ef4444"; feedbackTimer = 15;
+            // Kalın ve kısa hata sesi çıkar (Kare dalga)
+            playTone(110, 0.08, 'square');
         }
         updateHUD();
     }
@@ -191,20 +208,24 @@ window.addEventListener("keydown", (e) => {
 function update() {
     songProgress++;
 
-    // Notaları aşağı kaydır ve kaçanları kontrol et
+    // Arka Planda Kendi Kendine Çalan Arka Plan Metronomu (Her 30 karede bir hafif davul/ritim sesi)
+    if (songProgress % 30 === 0 && songProgress < songDuration - 60) {
+        playTone(65, 0.04, 'triangle'); // Çok hafif arka plan bas ritmi
+    }
+
     notes.forEach(note => {
         note.y += note.speed;
         
-        // Nota hedefi geçtiyse ve basılmadıysa KAÇIRILDI (Miss) sayılır
         if (!note.hit && note.y > targetY + 30) {
-            note.hit = true; // Tekrar tetiklenmesin
+            note.hit = true; 
             combo = 0;
             feedbackText = "KAÇIRDI!"; feedbackColor = "#b91c1c"; feedbackTimer = 15;
             updateHUD();
+            // Kaçırma sesi (Pes gürültü)
+            playTone(90, 0.1, 'sawtooth');
         }
     });
 
-    // Partikülleri güncelle
     for (let i = particles.length - 1; i >= 0; i--) {
         let p = particles[i]; p.x += p.vx; p.y += p.vy; p.alpha -= 0.04;
         if (p.alpha <= 0) particles.splice(i, 1);
@@ -212,11 +233,9 @@ function update() {
 
     if (feedbackTimer > 0) feedbackTimer--;
 
-    // Şarkı/Seviye Bitti mi?
     if (songProgress >= songDuration) {
         currentLevel++;
         if (currentLevel <= 150) {
-            // Her 5 levelde bir karakter açma baremi
             if (currentLevel % 5 === 1 && currentLevel > 1) {
                 let nextTargetIndex = Math.floor((currentLevel - 1) / 5);
                 if (nextTargetIndex < characterList.length) unlockedCharIndex = nextTargetIndex;
@@ -224,6 +243,9 @@ function update() {
             saveProgress();
             generateSong(currentLevel);
             feedbackText = "YENİ ŞARKIYA GEÇİLİYOR!"; feedbackColor = "#a855f7"; feedbackTimer = 40;
+            // Seviye geçme başarı melodisi
+            playTone(440, 0.1, 'sine');
+            setTimeout(() => playThemeMelody(), 150);
             updateHUD();
         } else {
             alert("İNANILMAZ! TÜM 150 ŞARKIYI VE RİTİM ARENASINI TAMAMLADINIZ! 🏆");
@@ -233,32 +255,33 @@ function update() {
     }
 }
 
+function playThemeMelody() {
+    playTone(523.25, 0.08, 'sine');
+    setTimeout(() => playTone(587.33, 0.08, 'sine'), 80);
+    setTimeout(() => playTone(659.25, 0.15, 'sine'), 160);
+}
+
 function draw() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Arka Plan Şerit Çizgileri
     lanes.forEach(lane => {
         ctx.strokeStyle = "rgba(255,255,255,0.03)"; ctx.lineWidth = 40;
         ctx.beginPath(); ctx.moveTo(lane.x + 20, 0); ctx.lineTo(lane.x + 20, canvas.height); ctx.stroke();
         
-        // Hedef Halkaları
         ctx.strokeStyle = lane.color; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.arc(lane.x + 20, targetY, 18, 0, Math.PI * 2); ctx.stroke();
         ctx.fillStyle = "rgba(0,0,0,0.4)"; ctx.fill();
     });
 
-    // Akan Notaların Çizilmesi
     notes.forEach(note => {
         if (note.hit || note.y < -20 || note.y > canvas.height) return;
         ctx.fillStyle = lanes[note.lane].color;
         ctx.beginPath(); ctx.arc(lanes[note.lane].x + 20, note.y, 14, 0, Math.PI * 2); ctx.fill();
-        // İçine parlama halkası
         ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(lanes[note.lane].x + 20, note.y, 5, 0, Math.PI * 2); ctx.fill();
     });
 
-    // Ekranın Sol Tarafında Dans Eden Aktif Pet Karakteri
     let curChar = characterList[activeCharIndex];
-    let danceOffset = Math.sin(songProgress * 0.15) * 8; // Ritmik sallanma efekti
+    let danceOffset = Math.sin(songProgress * 0.15) * 8; 
     
     if (images[curChar.name] && images[curChar.name].complete && images[curChar.name].naturalWidth !== 0) {
         ctx.drawImage(images[curChar.name], 60, 150 + danceOffset, 100, 100);
@@ -267,17 +290,14 @@ function draw() {
         ctx.fillStyle = "#000"; ctx.font = "bold 24px Arial"; ctx.fillText(curChar.letter, 90, 210 + danceOffset);
     }
 
-    // Şarkı İlerleme Çubuğu (Üst Kısım)
     ctx.fillStyle = "#1e293b"; ctx.fillRect(250, 40, 280, 5);
     ctx.fillStyle = "#10b981"; ctx.fillRect(250, 40, (songProgress / songDuration) * 280, 5);
 
-    // Ekranda Çıkan "MÜKEMMEL / HARİKA" Yazısı
     if (feedbackTimer > 0) {
         ctx.fillStyle = feedbackColor; ctx.font = "bold 20px 'Courier New'"; ctx.textAlign = "center";
         ctx.fillText(feedbackText, 390, 240); ctx.textAlign = "left";
     }
 
-    // Partiküller
     particles.forEach(p => {
         ctx.save(); ctx.globalAlpha = p.alpha; ctx.fillStyle = p.color;
         ctx.fillRect(p.x, p.y, p.size, p.size); ctx.restore();
