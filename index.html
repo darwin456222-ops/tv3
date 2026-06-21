@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>The Pets: Ritim Arenası V1</title>
+    <style>
+        * { box-sizing: border-box; user-select: none; -webkit-user-select: none; margin: 0; padding: 0; }
+        body { background-color: #050505; font-family: 'Courier New', monospace; overflow: hidden; display: flex; align-items: center; justify-content: center; height: 100vh; width: 100vw; color: #fff; }
+        #gameContainer { position: relative; width: 100%; height: 100%; display: flex; justify-content: center; align-items: center; }
+        canvas { background: #0a0a0c; display: block; border: 2px solid #10b981; box-shadow: 0 0 30px rgba(16, 185, 129, 0.2); }
+        #hud { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: bold; background: rgba(10, 10, 12, 0.9); padding: 8px 12px; border: 1px solid #10b981; z-index: 1000; }
+        #scoreBadge { color: #38bdf8; }
+        #comboBadge { color: #f59e0b; font-size: 14px; }
+        #charDisplay { background: #10b981; color: #000; padding: 2px 8px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div id="gameContainer">
+    <canvas id="gameCanvas" width="800" height="400"></canvas>
+    <div id="hud">
+        <div>ŞARKI: <span><span id="levelText">1</span> / 150</span></div>
+        <div>PUAN: <span id="scoreBadge">0</span></div>
+        <div>KOMBO: <span id="comboBadge">0</span></div>
+        <div>PET: <span id="charDisplay">Moosey</span></div>
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+function resizeGame() {
+    const containerWidth = window.innerWidth;
+    const containerHeight = window.innerHeight;
+    const gameRatio = 800 / 400;
+    if (containerWidth / containerHeight > gameRatio) {
+        canvas.style.width = (containerHeight * gameRatio) + "px";
+        canvas.style.height = containerHeight + "px";
+    } else {
+        canvas.style.width = containerWidth + "px";
+        canvas.style.height = (containerWidth / gameRatio) + "px";
+    }
+}
+window.addEventListener("resize", resizeGame);
+resizeGame();
+
+// 9 KARAKTER VE RİTİM GÜÇLERİ
+const characterList = [
+    { name: "Moosey", color: "#10b981", letter: "M", modifier: 1.0 },
+    { name: "Sugar", color: "#f43f5e", letter: "Su", modifier: 1.2 }, // Daha çok puan verir
+    { name: "Squeak", color: "#38bdf8", letter: "Sq", modifier: 1.0 },
+    { name: "Gus", color: "#eab308", letter: "G", modifier: 1.1 },
+    { name: "Dot", color: "#a855f7", letter: "D", modifier: 1.1 },
+    { name: "Flip", color: "#f97316", letter: "Fl", modifier: 1.0 },
+    { name: "Yeyet", color: "#ec4899", letter: "Y", modifier: 1.3 },
+    { name: "Blook", color: "#8b5cf6", letter: "Bl", modifier: 1.0 },
+    { name: "Blinky", color: "#14b8a6", letter: "B", modifier: 1.2 }
+];
+
+const images = {};
+characterList.forEach(char => {
+    images[char.name] = new Image();
+    images[char.name].src = `${char.name}.jpg`;
+});
+
+let currentLevel = parseInt(localStorage.getItem("rhythm_level")) || 1;
+let unlockedCharIndex = parseInt(localStorage.getItem("rhythm_unlocked")) || 0;
+let activeCharIndex = 0;
+let score = 0;
+let combo = 0;
+let maxCombo = 0;
+let feedbackText = "";
+let feedbackTimer = 0;
+let feedbackColor = "#fff";
+
+function saveProgress() {
+    localStorage.setItem("rhythm_level", currentLevel);
+    localStorage.setItem("rhythm_unlocked", unlockedCharIndex);
+}
+
+// ŞERİT VE HEDEF TANIMLAMALARI (Görseldeki Kumanda Sırasına Göre)
+// 0: Sarı (Sol), 1: Yeşil (Yukarı), 2: Pembe (Aşağı), 3: Turuncu (Sağ)
+const lanes = [
+    { x: 250, color: "#eab308", key: 37, name: "SARI" },  // Sol
+    { x: 330, color: "#10b981", key: 38, name: "YEŞİL" }, // Yukarı
+    { x: 410, color: "#ec4899", key: 40, name: "PEMBE" }, // Aşağı
+    { x: 490, color: "#f97316", key: 39, name: "TURUNCU" }// Sağ
+];
+const targetY = 340; // Hedef halkalarının dikey konumu
+const hitWindow = 20; // Başarı hassasiyeti (kaç piksel kala/kala basılmalı)
+
+let notes = [];
+let particles = [];
+let songDuration = 1800; // Her şarkı ~30 saniye sürer (1800 kare)
+let songProgress = 0;
+
+// 150 FARKLI RASTGELE AMA SABİT ŞARKI MOTORU
+function generateSong(lvl) {
+    notes = [];
+    songProgress = 0;
+    let seed = lvl * 9876;
+    function randomSeed() {
+        let x = Math.sin(seed++) * 10000;
+        return x - Math.floor(x);
+    }
+
+    // Seviye arttıkça notalar daha hızlı akar ve daha sık gelir
+    let noteSpeed = 4 + Math.min(lvl * 0.05, 4); 
+    let spawnInterval = Math.max(35 - Math.floor(lvl * 0.15), 12); 
+
+    for (let frame = 100; frame < songDuration - 100; frame += spawnInterval) {
+        if (randomSeed() > 0.4) { // %60 ihtimalle nota koy
+            let laneIndex = Math.floor(randomSeed() * 4);
+            // Y konumunu negatif başlatarak yukarıdan aşağı akmasını sağlıyoruz
+            notes.push({ lane: laneIndex, y: -frame * noteSpeed, speed: noteSpeed, hit: false });
+        }
+    }
+}
+
+generateSong(currentLevel);
+updateHUD();
+
+function updateHUD() {
+    document.getElementById("levelText").innerText = currentLevel;
+    document.getElementById("scoreBadge").innerText = score;
+    document.getElementById("comboBadge").innerText = combo;
+    let curChar = characterList[activeCharIndex];
+    document.getElementById("charDisplay").innerText = curChar.name;
+    document.getElementById("charDisplay").style.backgroundColor = curChar.color;
+}
+
+function createHitParticles(x, color) {
+    for (let i = 0; i < 8; i++) {
+        particles.push({
+            x: x, y: targetY,
+            vx: (Math.random() - 0.5) * 4, vy: (Math.random() - 0.5) * 4,
+            size: Math.random() * 4 + 2, alpha: 1, color: color
+        });
+    }
+}
+
+// TV KUMANDA TUŞ ALGILAMASI VE PUANLAMA
+window.addEventListener("keydown", (e) => {
+    if ([37, 38, 39, 40, 8, 461].includes(e.keyCode)) e.preventDefault();
+
+    // Geri Tuşu: Karakter Değiştirme
+    if (e.keyCode === 8 || e.keyCode === 461) {
+        activeCharIndex++;
+        if (activeCharIndex > unlockedCharIndex || activeCharIndex >= characterList.length) activeCharIndex = 0;
+        updateHUD();
+        return;
+    }
+
+    // Hangi şeride basıldığını bul
+    let targetLane = lanes.findIndex(l => l.key === e.keyCode);
+    if (targetLane !== -1) {
+        let hitDetected = false;
+
+        // O şeritteki en yakın basılmamış notayı bul
+        for (let i = 0; i < notes.length; i++) {
+            let note = notes[i];
+            if (note.lane === targetLane && !note.hit && note.y > 0) {
+                let diff = Math.abs(note.y - targetY);
+
+                if (diff <= hitWindow) { // MÜKEMMEL
+                    note.hit = true; hitDetected = true; combo++;
+                    score += Math.floor(100 * characterList[activeCharIndex].modifier);
+                    feedbackText = "MÜKEMMEL!"; feedbackColor = "#10b981"; feedbackTimer = 20;
+                    createHitParticles(lanes[targetLane].x + 20, lanes[targetLane].color);
+                    break;
+                } else if (diff <= hitWindow * 2.5) { // HARİKA
+                    note.hit = true; hitDetected = true; combo++;
+                    score += Math.floor(50 * characterList[activeCharIndex].modifier);
+                    feedbackText = "HARİKA"; feedbackColor = "#38bdf8"; feedbackTimer = 20;
+                    createHitParticles(lanes[targetLane].x + 20, lanes[targetLane].color);
+                    break;
+                }
+            }
+        }
+
+        // Boşa basıldıysa kombo sıfırlanır
+        if (!hitDetected) {
+            combo = 0; feedbackText = "BOŞA!"; feedbackColor = "#ef4444"; feedbackTimer = 15;
+        }
+        updateHUD();
+    }
+});
+
+function update() {
+    songProgress++;
+
+    // Notaları aşağı kaydır ve kaçanları kontrol et
+    notes.forEach(note => {
+        note.y += note.speed;
+        
+        // Nota hedefi geçtiyse ve basılmadıysa KAÇIRILDI (Miss) sayılır
+        if (!note.hit && note.y > targetY + 30) {
+            note.hit = true; // Tekrar tetiklenmesin
+            combo = 0;
+            feedbackText = "KAÇIRDI!"; feedbackColor = "#b91c1c"; feedbackTimer = 15;
+            updateHUD();
+        }
+    });
+
+    // Partikülleri güncelle
+    for (let i = particles.length - 1; i >= 0; i--) {
+        let p = particles[i]; p.x += p.vx; p.y += p.vy; p.alpha -= 0.04;
+        if (p.alpha <= 0) particles.splice(i, 1);
+    }
+
+    if (feedbackTimer > 0) feedbackTimer--;
+
+    // Şarkı/Seviye Bitti mi?
+    if (songProgress >= songDuration) {
+        currentLevel++;
+        if (currentLevel <= 150) {
+            // Her 5 levelde bir karakter açma baremi
+            if (currentLevel % 5 === 1 && currentLevel > 1) {
+                let nextTargetIndex = Math.floor((currentLevel - 1) / 5);
+                if (nextTargetIndex < characterList.length) unlockedCharIndex = nextTargetIndex;
+            }
+            saveProgress();
+            generateSong(currentLevel);
+            feedbackText = "YENİ ŞARKIYA GEÇİLİYOR!"; feedbackColor = "#a855f7"; feedbackTimer = 40;
+            updateHUD();
+        } else {
+            alert("İNANILMAZ! TÜM 150 ŞARKIYI VE RİTİM ARENASINI TAMAMLADINIZ! 🏆");
+            currentLevel = 1; unlockedCharIndex = 0; activeCharIndex = 0; score = 0; combo = 0;
+            saveProgress(); generateSong(currentLevel); updateHUD();
+        }
+    }
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Arka Plan Şerit Çizgileri
+    lanes.forEach(lane => {
+        ctx.strokeStyle = "rgba(255,255,255,0.03)"; ctx.lineWidth = 40;
+        ctx.beginPath(); ctx.moveTo(lane.x + 20, 0); ctx.lineTo(lane.x + 20, canvas.height); ctx.stroke();
+        
+        // Hedef Halkaları
+        ctx.strokeStyle = lane.color; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(lane.x + 20, targetY, 18, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = "rgba(0,0,0,0.4)"; ctx.fill();
+    });
+
+    // Akan Notaların Çizilmesi
+    notes.forEach(note => {
+        if (note.hit || note.y < -20 || note.y > canvas.height) return;
+        ctx.fillStyle = lanes[note.lane].color;
+        ctx.beginPath(); ctx.arc(lanes[note.lane].x + 20, note.y, 14, 0, Math.PI * 2); ctx.fill();
+        // İçine parlama halkası
+        ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(lanes[note.lane].x + 20, note.y, 5, 0, Math.PI * 2); ctx.fill();
+    });
+
+    // Ekranın Sol Tarafında Dans Eden Aktif Pet Karakteri
+    let curChar = characterList[activeCharIndex];
+    let danceOffset = Math.sin(songProgress * 0.15) * 8; // Ritmik sallanma efekti
+    
+    if (images[curChar.name] && images[curChar.name].complete && images[curChar.name].naturalWidth !== 0) {
+        ctx.drawImage(images[curChar.name], 60, 150 + danceOffset, 100, 100);
+    } else {
+        ctx.fillStyle = curChar.color; ctx.fillRect(60, 150 + danceOffset, 100, 100);
+        ctx.fillStyle = "#000"; ctx.font = "bold 24px Arial"; ctx.fillText(curChar.letter, 90, 210 + danceOffset);
+    }
+
+    // Şarkı İlerleme Çubuğu (Üst Kısım)
+    ctx.fillStyle = "#1e293b"; ctx.fillRect(250, 40, 280, 5);
+    ctx.fillStyle = "#10b981"; ctx.fillRect(250, 40, (songProgress / songDuration) * 280, 5);
+
+    // Ekranda Çıkan "MÜKEMMEL / HARİKA" Yazısı
+    if (feedbackTimer > 0) {
+        ctx.fillStyle = feedbackColor; ctx.font = "bold 20px 'Courier New'"; ctx.textAlign = "center";
+        ctx.fillText(feedbackText, 390, 240); ctx.textAlign = "left";
+    }
+
+    // Partiküller
+    particles.forEach(p => {
+        ctx.save(); ctx.globalAlpha = p.alpha; ctx.fillStyle = p.color;
+        ctx.fillRect(p.x, p.y, p.size, p.size); ctx.restore();
+    });
+
+    update();
+    requestAnimationFrame(draw);
+}
+
+draw();
+</script>
+</body>
+</html>
